@@ -1,0 +1,275 @@
+# Android APK for Re-Jeweled, on ReXGlue v0.10.0 (the SDK the Earthworm Jim and Rayman ports run on, with the
+# Android patches in android/native/sdk-patches). The desktop and Windows builds are not touched by this workflow.
+#
+# Jobs:
+#   sdk   builds ReXGlue v0.10.0 for Android, SDL3 as a shared library, and copies libmspack's headers next to it.
+#         Cached: saved only when the job succeeds.
+#   apk   restores the SDK, builds libmain.so (the game) and librejeweled_xctd.so (the import decoder), then the APK.
+#
+# No secrets are needed to build: the translated game is committed (generated/default). The game files
+# (Default.xex, blitz.pak, ...) are never part of the build: the player imports their own copy in the app.
+#
+# Optional secrets, to sign the APK with your own key: RJ_KEYSTORE_B64, RJ_KEYSTORE_PASSWORD, RJ_KEY_ALIAS, RJ_KEY_PASSWORD.
+# Without them the APK is signed with a temporary key made in the run.
+name: Android APK (Re-Jeweled, ReXGlue v0.10)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new run for the same branch cancels the older one still running.
+concurrency:
+  group: rejeweled-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REXGLUE_VERSION: "0.10.0"
+  NDK_VERSION: "r28c"   # NDK 28.2 (28.2.13676358), as the Earthworm Jim port
+  ANDROID_API: "29"     # minSdk of the app
+  ABI: "arm64-v8a"
+  ANDROID_STL: "c++_shared"
+  # Bump this to rebuild the SDK cache (e.g. after changing how the SDK is built).
+  SDK_CACHE_REV: "rj-sdk-2"
+
+jobs:
+  sdk:
+    name: ReXGlue SDK for Android (cached)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache key for the SDK
+        id: key
+        run: >-
+          echo "key=rexglue-v010-android-${REXGLUE_VERSION}-ndk-${NDK_VERSION}-api-${ANDROID_API}-${SDK_CACHE_REV}-${{ hashFiles('android/native/sdk-patches/**', 'android/native/sdk-overrides/**', 'patches/focused/**') }}"
+          >> "$GITHUB_OUTPUT"
+
+      - name: Restore the SDK from the cache
+        id: sdkcache
+        uses: actions/cache@v4
+        with:
+          path: sdk-android
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Install build tools
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake
+
+      - uses: nttld/setup-ndk@v1
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Create the link stubs (libpthread.a, librt.a; bionic has them inside libc)
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        run: bash android/tools/make_link_stubs.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/android-stubs"
+
+      - name: Check out ReXGlue v0.10.0 with submodules
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: rexglue/rexglue-sdk
+          ref: v${{ env.REXGLUE_VERSION }}
+          submodules: recursive
+          path: rexglue-sdk
+
+      - name: Apply the Android patches (git am) and the SDK overrides
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        run: |
+          cd rexglue-sdk
+          git -c user.name=ci -c user.email=ci@local am ../android/native/sdk-patches/*.patch
+          git log --oneline -n 8
+          cd ..
+          # Files the Android build replaces in the SDK tree (fiber_posix.cpp, compatibility headers).
+          cp -r android/native/sdk-overrides/. rexglue-sdk/
+          # House fix (patches/focused/0001): exp_adjust is read from fetch word 3, not the LOD-bias bits. Applied on top
+          # of v0.10.0 unless the SDK already reads it there. A failure is a warning: the build goes on, so the logs still come.
+          cd rexglue-sdk
+          if git apply --check -R ../patches/focused/0001-*.patch 2>/dev/null; then
+            echo "exp_adjust: v0.10.0 ya lee el campo correcto, no se aplica el parche"
+          elif git apply --check ../patches/focused/0001-*.patch 2>/dev/null; then
+            git -c user.name=ci -c user.email=ci@local am ../patches/focused/0001-*.patch
+          else
+            echo "::warning::El parche exp_adjust (patches/focused/0001) no aplica sobre v0.10.0: el arte seguirá negro"
+          fi
+          cd ..
+
+      - name: Configure and install the SDK
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        run: |
+          cmake -S rexglue-sdk -B sdk-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
+            -DCMAKE_BUILD_TYPE=Release -DREXGLUE_ENABLE_TRACY=OFF \
+            -DCMAKE_CXX_FLAGS="-include $PWD/rexglue-sdk/include/rex/android_compat.h" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-L$PWD/android-stubs" -DCMAKE_EXE_LINKER_FLAGS="-L$PWD/android-stubs" \
+            -DCMAKE_INSTALL_PREFIX=$PWD/sdk-android
+          cmake --build sdk-build -j "$(nproc)"
+          cmake --install sdk-build
+          # The game loads the GPU plugin from the APK's lib folder as librexgpu-xenos.so.
+          plugin=$(find sdk-build sdk-android -name '*rexgpu*xenos*.so' | head -1)
+          if [ -z "$plugin" ]; then
+            echo "No se encontró el plugin Xenos (*rexgpu*xenos*.so). Lista de .so:"
+            find sdk-build sdk-android -name '*.so' | head -80
+            exit 1
+          fi
+          if [ ! "$plugin" -ef sdk-android/lib/librexgpu-xenos.so ]; then
+            cp "$plugin" sdk-android/lib/librexgpu-xenos.so
+          fi
+          test -f sdk-android/lib/librexgpu-xenos.so
+
+      # The SDK's own build makes SDL3 static. SDLActivity needs the shared library, so SDL is built again from the
+      # SDK's copy of its source, as a standalone project, and installed over the same prefix.
+      - name: Build SDL3 as a shared library
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        run: |
+          test -f rexglue-sdk/thirdparty/sdl3/CMakeLists.txt || { echo "No está el código de SDL3 en el SDK (thirdparty/sdl3)"; exit 1; }
+          cmake -S rexglue-sdk/thirdparty/sdl3 -B sdl3-shared-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF \
+            -DCMAKE_SHARED_LINKER_FLAGS="-L$PWD/android-stubs" \
+            -DCMAKE_INSTALL_PREFIX=$PWD/sdk-android
+          cmake --build sdl3-shared-build -j "$(nproc)"
+          cmake --install sdl3-shared-build
+
+      - name: Export SDL3's Java side (SDLActivity) and libmspack's headers
+        if: steps.sdkcache.outputs.cache-hit != 'true'
+        run: |
+          f=$(find rexglue-sdk -path '*org/libsdl/app/SDLActivity.java' | head -1)
+          test -n "$f" || { echo "No se encuentra SDLActivity.java en el SDK (¿submódulo SDL3 sin descargar?)"; exit 1; }
+          javaroot=$(realpath "$(dirname "$f")/../../..")
+          test -f "$javaroot/org/libsdl/app/SDLActivity.java" || { echo "Raíz Java de SDL mal calculada: $javaroot"; exit 1; }
+          mkdir -p sdk-android/sdl-java
+          cp -r "$javaroot/." sdk-android/sdl-java/
+          test -f sdk-android/sdl-java/org/libsdl/app/SDLActivity.java
+          # The XCTD decoder compiles against libmspack's headers, which the SDK keeps in its source tree.
+          mspack=rexglue-sdk/thirdparty/libmspack/cabextract/mspack
+          test -f "$mspack/lzx.h" || { echo "Faltan las cabeceras de libmspack (thirdparty/libmspack; ¿submódulos?)"; exit 1; }
+          mkdir -p sdk-android/include/mspack
+          cp "$mspack"/*.h sdk-android/include/mspack/
+
+      - name: Check the SDK's libraries
+        run: |
+          find sdk-android -name 'libSDL3.so' | grep -q . || { echo "libSDL3.so no está en la instalación del SDK"; exit 1; }
+          find sdk-android -name 'librexruntime.so' | grep -q . || { echo "librexruntime.so no está en la instalación del SDK"; exit 1; }
+
+  apk:
+    name: Build the APK
+    needs: [sdk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The translated game is in the repository
+        run: |
+          test -f generated/default/sources.cmake || { echo "Falta generated/default/sources.cmake: el código traducido no está en el repo"; exit 1; }
+          test -f generated/rexglue.cmake || { echo "Falta generated/rexglue.cmake"; exit 1; }
+
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Cache key for the SDK
+        id: key
+        run: >-
+          echo "key=rexglue-v010-android-${REXGLUE_VERSION}-ndk-${NDK_VERSION}-api-${ANDROID_API}-${SDK_CACHE_REV}-${{ hashFiles('android/native/sdk-patches/**', 'android/native/sdk-overrides/**', 'patches/focused/**') }}"
+          >> "$GITHUB_OUTPUT"
+
+      - name: Restore the SDK (built by the sdk job)
+        uses: actions/cache/restore@v4
+        with:
+          path: sdk-android
+          key: ${{ steps.key.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Create the link stubs (libpthread.a, librt.a; bionic has them inside libc)
+        run: bash android/tools/make_link_stubs.sh "${{ steps.ndk.outputs.ndk-path }}" "$PWD/android-stubs"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build the native libraries (libmain.so, librejeweled_xctd.so)
+        run: |
+          cmake -S android/native -B android/native/out -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
+            -DCMAKE_BUILD_TYPE=Release \
+            -Drexglue_DIR=$PWD/sdk-android/lib/cmake/rexglue \
+            -DCMAKE_FIND_ROOT_PATH=$PWD/sdk-android \
+            -DMSPACK_INCLUDE_DIR=$PWD/sdk-android/include/mspack \
+            -DCMAKE_SHARED_LINKER_FLAGS="-L$PWD/android-stubs" -DCMAKE_EXE_LINKER_FLAGS="-L$PWD/android-stubs"
+          cmake --build android/native/out --target rejeweled rejeweled_xctd -j "$(nproc)"
+
+      - name: Stage the libraries in the APK
+        run: |
+          lib=$(find android/native/out -name libmain.so | head -1)
+          xctd=$(find android/native/out -name librejeweled_xctd.so | head -1)
+          test -n "$lib" || { echo "No se generó libmain.so"; exit 1; }
+          test -n "$xctd" || { echo "No se generó librejeweled_xctd.so"; exit 1; }
+          # SDLActivity calls SDL_main in libmain.so. Without it the app opens and closes at once.
+          nm_tool="$(find "${{ steps.ndk.outputs.ndk-path }}" -name llvm-nm -path '*linux-x86_64/bin*' | head -1)"
+          "$nm_tool" -D --defined-only "$lib" | grep -q ' T SDL_main$' || { echo "libmain.so no exporta SDL_main"; exit 1; }
+          JNI=android/app/src/main/jniLibs/$ABI
+          mkdir -p "$JNI"
+          cp "$lib" "$xctd" "$JNI"/
+          # The SDK's shared libraries (SDL3 and the runtime included) and the C++ runtime.
+          find sdk-android -name 'lib*.so' -exec cp -n {} "$JNI"/ \;
+          cp -n "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI"/
+          test -f "$JNI/librexgpu-xenos.so" || { echo "Falta librexgpu-xenos.so en el APK: el juego no encuentra el plugin Xenos"; exit 1; }
+          ls -la "$JNI"
+
+      - name: Build the APK (signed)
+        env:
+          RJ_KEYSTORE_B64: ${{ secrets.RJ_KEYSTORE_B64 }}
+          RJ_KEYSTORE_PASSWORD: ${{ secrets.RJ_KEYSTORE_PASSWORD }}
+          RJ_KEY_ALIAS: ${{ secrets.RJ_KEY_ALIAS }}
+          RJ_KEY_PASSWORD: ${{ secrets.RJ_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RJ_KEYSTORE_B64" ]; then
+            echo "$RJ_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export RJ_KEYSTORE="$RUNNER_TEMP/release.jks"
+            export RJ_KEY_ALIAS="${RJ_KEY_ALIAS:?falta el secreto RJ_KEY_ALIAS}"
+            export RJ_KEYSTORE_PASSWORD="${RJ_KEYSTORE_PASSWORD:?falta el secreto RJ_KEYSTORE_PASSWORD}"
+            export RJ_KEY_PASSWORD="${RJ_KEY_PASSWORD:?falta el secreto RJ_KEY_PASSWORD}"
+          else
+            export RJ_KEYSTORE="$RUNNER_TEMP/release.jks"
+            export RJ_KEYSTORE_PASSWORD="rj-ci-$(date +%s)"
+            export RJ_KEY_PASSWORD="$RJ_KEYSTORE_PASSWORD"
+            export RJ_KEY_ALIAS="rejeweled"
+            keytool -genkeypair -keystore "$RJ_KEYSTORE" -storepass "$RJ_KEYSTORE_PASSWORD" \
+              -keypass "$RJ_KEY_PASSWORD" -alias "$RJ_KEY_ALIAS" -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Re-Jeweled CI" >/dev/null
+            echo "::warning::Sin secretos de firma: se firma con una clave temporal de esta ejecución."
+          fi
+          gradle -p android --no-daemon -Psdl.java.dir="$PWD/sdk-android/sdl-java" assembleRelease
+
+      - name: Verify the APK signature
+        run: |
+          apk=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          test -n "$apk" || { echo "No hay APK"; exit 1; }
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -1)
+          "$apksigner" verify --print-certs "$apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rejeweled-android-apk-v010
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          
