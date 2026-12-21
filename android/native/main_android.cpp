@@ -36,6 +36,12 @@ class RejeweledAndroidApp : public rex::ReXApp {
     paths.config_path = app / "rejeweled.toml";
   }
 
+  // Same as the desktop build (src/bejeweled_app.h). Set here, not in OnPostInitLogging: the cvar is not
+  // registered yet at that point in this build (the log says "cvar ... no existe").
+  void OnPostSetup() override {
+    rex::cvar::SetFlagByName("execute_unclipped_draw_vs_on_cpu", "true");
+  }
+
   // Port defaults. Each applies only when the player has not set the value.
   void OnPostInitLogging() override {
     LogGameFiles();
@@ -44,8 +50,6 @@ class RejeweledAndroidApp : public rex::ReXApp {
     SetDefault("gpu_allow_invalid_fetch_constants", "true");
     // The game paces itself by real elapsed time; submitting at every primary buffer end stalls it.
     SetDefault("vulkan_submit_on_primary_buffer_end", "false");
-    // Same as the desktop build (src/bejeweled_app.h): unclipped draw shaders run on the CPU, or gameplay comes out blank.
-    SetDefault("execute_unclipped_draw_vs_on_cpu", "true");
     // The game is 720p. present_letterbox keeps its 16:9 shape (GameActivity passes the player's choice).
     SetDefault("present_letterbox", "true");
     SetDefault("video_mode_width", "1280");
