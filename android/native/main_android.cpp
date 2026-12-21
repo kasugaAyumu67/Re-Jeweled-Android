@@ -4,7 +4,9 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
+#include <system_error>
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -36,11 +38,14 @@ class RejeweledAndroidApp : public rex::ReXApp {
 
   // Port defaults. Each applies only when the player has not set the value.
   void OnPostInitLogging() override {
+    LogGameFiles();
     SetDefault("gpu_plugin", "xenos");
     // The game binds textures whose fetch constant type is 0. Without this the runtime unbinds them: no textures.
     SetDefault("gpu_allow_invalid_fetch_constants", "true");
     // The game paces itself by real elapsed time; submitting at every primary buffer end stalls it.
     SetDefault("vulkan_submit_on_primary_buffer_end", "false");
+    // Same as the desktop build (src/bejeweled_app.h): unclipped draw shaders run on the CPU, or gameplay comes out blank.
+    SetDefault("execute_unclipped_draw_vs_on_cpu", "true");
     // The game is 720p. present_letterbox keeps its 16:9 shape (GameActivity passes the player's choice).
     SetDefault("present_letterbox", "true");
     SetDefault("video_mode_width", "1280");
@@ -48,9 +53,33 @@ class RejeweledAndroidApp : public rex::ReXApp {
   }
 
  private:
+  // Logs whether the files the importer installed are where the runtime will look for them. A missing file here
+  // explains a game that never reaches its title screen.
+  static void LogGameFiles() {
+    const char* folder = std::getenv("REX_APP_FOLDER");
+    if (!folder || !*folder) {
+      REXLOG_ERROR("REX_APP_FOLDER vacío: GameActivity no pasó la carpeta de la app, el juego usa rutas por defecto");
+      return;
+    }
+    const std::filesystem::path game = std::filesystem::path(folder) / "game";
+    REXLOG_INFO("Carpeta de datos del juego: {}", game.string());
+    for (const char* name : {"Default.xex", "blitz.pak", "blitzgfx.pak", "blitztitle.pak", "blitz.xpr"}) {
+      std::error_code ec;
+      const auto size = std::filesystem::file_size(game / name, ec);
+      if (ec) {
+        REXLOG_ERROR("Falta {} en la carpeta de datos: {}", name, ec.message());
+      } else {
+        REXLOG_INFO("{}: {} bytes", name, size);
+      }
+    }
+  }
+
   static void SetDefault(const char* name, const char* value) {
-    if (rex::cvar::GetFlagInfo(name) == nullptr) return;  // not registered in this build
-    if (rex::cvar::HasNonDefaultValue(name)) return;      // set explicitly: keep it
+    if (rex::cvar::GetFlagInfo(name) == nullptr) {  // not registered in this build
+      REXLOG_INFO("cvar {} no existe en esta build: no se aplica {}", name, value);
+      return;
+    }
+    if (rex::cvar::HasNonDefaultValue(name)) return;  // set explicitly: keep it
     rex::cvar::SetFlagByName(name, value);
   }
 };
