@@ -27,6 +27,7 @@ class GameActivity : SDLActivity() {
         RjLog.followRuntime(this)
         RjLog.note("GameActivity.onCreate")
         probeLibraries()
+        RjLog.note(runCatching { GameImporter.ensureEntryAlias(RjPaths.gameDir(this)) }.getOrElse { "alias default.xex: ${it.message}" })
         val appRoot = RjPaths.appRoot(this).apply { mkdirs() }
         try {
             // Settings, logs and the shader cache stay in the app's folder (the SDK reads this at startup).

@@ -45,9 +45,13 @@ object RjLog {
 
     fun logsDir(context: Context): File = File(RjPaths.appRoot(context), "logs")
 
-    /** Newest private log file, or null if none has been written. */
+    /**
+     * The log of the most recent session that was started, or null if none has been written. The name holds the
+     * start time, so the newest name is the last one started. Not the last modified: the launcher keeps writing
+     * after the game closes, which would hide the game's log.
+     */
     fun latest(context: Context): File? =
-        logsDir(context).listFiles { f -> f.name.endsWith(".log") }?.maxByOrNull { it.lastModified() }
+        logsDir(context).listFiles { f -> f.name.endsWith(".log") }?.maxByOrNull { it.name }
 
     /** The game's own log for this session (the file the runtime writes through --log_file). */
     fun runtimeLog(context: Context): File = File(logsDir(context), "runtime-$sessionStamp.txt")

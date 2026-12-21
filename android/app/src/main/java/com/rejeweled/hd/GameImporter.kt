@@ -45,9 +45,25 @@ object GameImporter {
             gameDir.parentFile?.mkdirs()
             if (!root.renameTo(gameDir)) root.copyRecursively(gameDir, overwrite = true)
             if (!isInstalled(gameDir)) throw IOException("La instalación quedó incompleta")
+            ensureEntryAlias(gameDir)
         } finally {
             staging.deleteRecursively()
         }
+    }
+
+    /**
+     * The runtime looks for the entry file as "default.xex" (lowercase), but the ZIP has "Default.xex". Android's
+     * file system is case-sensitive, so the runtime does not find it and stops with "Entrypoint XEX not found".
+     * Keeps a lowercase copy next to it. Returns a line for the log.
+     */
+    fun ensureEntryAlias(gameDir: File): String {
+        val original = File(gameDir, "Default.xex")
+        val alias = File(gameDir, "default.xex")
+        if (!original.isFile) return "Default.xex no está en la carpeta del juego"
+        if (alias.isFile && alias.length() == original.length()) return "default.xex ya existe"
+        if (alias.canonicalPath == original.canonicalPath) return "el sistema de archivos no distingue mayúsculas"
+        original.copyTo(alias, overwrite = true)
+        return "default.xex creado (copia de Default.xex, ${original.length()} bytes)"
     }
 
     private fun extract(zip: InputStream, into: File) {
