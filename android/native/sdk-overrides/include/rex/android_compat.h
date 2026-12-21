@@ -3,8 +3,8 @@
 // Forced into every SDK translation unit with -include, so the SDK does not need its
 // upstream headers edited. Android-only: other platforms compile this file to nothing.
 //
-// 1. rex::GetAndroidAPILevel is used by memory_posix.cpp but is not declared by v0.12.0 for
-//    Android. Bionic provides android_get_device_api_level (API 29+; the build uses API 33).
+// 1. rex::GetAndroidApiLevel is used by memory_posix.cpp and threading_posix.cpp but is not declared
+//    for Android in the SDK source (v0.10.0 and v0.12.0 differ in the spelling). Bionic provides android_get_device_api_level (API 29+; the build uses API 33).
 // 1b. Bionic has no robust mutexes: PTHREAD_MUTEX_ROBUST, pthread_mutexattr_setrobust and
 //     pthread_mutex_consistent are supplied (setrobust fails, so the normal mutex path is used).
 // 1c. rex::copy_truncating is used by threading_posix.cpp and is not declared for Android in v0.12.0.
@@ -63,9 +63,13 @@ inline size_t copy_truncating(char* dest, std::string_view source, size_t dest_b
   return copied;
 }
 
-/// API level of the device the process runs on.
+/// API level of the device the process runs on. v0.10.0's memory_posix.cpp and threading_posix.cpp call
+/// GetAndroidApiLevel (lowercase "pi"); the EWJ port's v0.12 notes used GetAndroidAPILevel. Both are declared.
 inline int GetAndroidAPILevel() {
   return android_get_device_api_level();
+}
+inline int GetAndroidApiLevel() {
+  return GetAndroidAPILevel();
 }
 
 }  // namespace rex
