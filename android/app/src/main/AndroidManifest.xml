@@ -23,5 +23,15 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|navigation|uiMode"
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
+        <!-- Shares the app's log files (files/rejeweled/logs) from the launcher's COMPARTIR LOG button. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

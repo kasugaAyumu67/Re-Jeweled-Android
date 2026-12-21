@@ -22,6 +22,8 @@ class GameActivity : SDLActivity() {
     private val tag = "Rejeweled"
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        RjLog.start(this)
+        RjLog.note("GameActivity.onCreate")
         val appRoot = RjPaths.appRoot(this).apply { mkdirs() }
         try {
             // Settings, logs and the shader cache stay in the app's folder (the SDK reads this at startup).
@@ -43,8 +45,11 @@ class GameActivity : SDLActivity() {
     override fun getLibraries(): Array<String> = arrayOf("c++_shared", "SDL3", "rexruntime", "main")
 
     /** The save and game folders come from REX_APP_FOLDER (native/main_android.cpp, OnConfigurePaths). */
-    override fun getArguments(): Array<String> =
-        arrayOf("--present_letterbox=${RjPaths.letterbox(this)}")
+    override fun getArguments(): Array<String> {
+        val args = arrayOf("--present_letterbox=${RjPaths.letterbox(this)}")
+        RjLog.note("argumentos del juego: ${args.joinToString(" ")}")
+        return args
+    }
 
     private fun hideSystemBars() {
         window.attributes = window.attributes.apply {

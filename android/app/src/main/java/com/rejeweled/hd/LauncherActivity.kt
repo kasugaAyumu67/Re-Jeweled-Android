@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import androidx.core.content.FileProvider
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Switch
@@ -27,6 +28,8 @@ class LauncherActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RjLog.start(this)
+        RjLog.note("LauncherActivity.onCreate, juego instalado: ${GameImporter.isInstalled(RjPaths.gameDir(this))}")
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -38,12 +41,15 @@ class LauncherActivity : Activity() {
         status = text("", 16f).also { root.addView(it) }
 
         playButton = button("JUGAR") {
+            RjLog.note("JUGAR pulsado, pantalla con bordes: ${RjPaths.letterbox(this)}")
             startActivity(Intent(this, GameActivity::class.java))
         }
         root.addView(playButton)
 
         importButton = button("IMPORTAR ZIP DEL JUEGO") { pickZip() }
         root.addView(importButton)
+
+        root.addView(button("COMPARTIR LOG") { shareLog() })
 
         val bordes = Switch(this).apply {
             text = "Pantalla con bordes negros (16:9 original)"
@@ -106,8 +112,10 @@ class LauncherActivity : Activity() {
                 contentResolver.openInputStream(uri)?.use { input ->
                     GameImporter.importZip(input, gameDir) { line -> runOnUiThread { status.text = line } }
                 } ?: throw IOException("No se pudo abrir el archivo")
+                RjLog.note("importación correcta")
                 "Juego importado"
             } catch (e: Exception) {
+                RjLog.note("importación fallida: $e")
                 e.message ?: "Error al importar"
             }
             runOnUiThread {
@@ -115,6 +123,22 @@ class LauncherActivity : Activity() {
                 refresh()
             }
         }
+    }
+
+    private fun shareLog() {
+        val file = RjLog.latest(this)
+        if (file == null) {
+            status.text = "Todavía no hay log"
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, "Compartir log"))
     }
 
     private fun setBusy(busy: Boolean, line: String) {
