@@ -1,0 +1,65 @@
+package com.rejeweled.hd
+
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.os.Bundle
+import android.system.ErrnoException
+import android.system.Os
+import android.util.Log
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import org.libsdl.app.SDLActivity
+
+/**
+ * The game runs in SDLActivity: SDL creates the window and the Vulkan surface, and the SDK's SDL_main in
+ * libmain.so runs the game. This activity passes the game's folders and the picture option.
+ *
+ * Touch input on the board is not implemented yet: the Bluetooth or USB controller is read by SDL directly.
+ */
+class GameActivity : SDLActivity() {
+    private val tag = "Rejeweled"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val appRoot = RjPaths.appRoot(this).apply { mkdirs() }
+        try {
+            // Settings, logs and the shader cache stay in the app's folder (the SDK reads this at startup).
+            Os.setenv("REX_APP_FOLDER", appRoot.absolutePath, true)
+            // App processes have no HOME, and the SDK looks there for its data folder.
+            Os.setenv("HOME", filesDir.absolutePath, false)
+            // SDL's event wait pushes a poll sentinel on every pass, so the UI thread spins a core.
+            Os.setenv("SDL_POLL_SENTINEL", "0", true)
+        } catch (e: ErrnoException) {
+            Log.w(tag, "environment for the game not set", e)
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        super.onCreate(savedInstanceState)
+        hideSystemBars()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** Libraries in load order: the C++ runtime, SDL3, the ReXGlue runtime, then the game (libmain.so, holds SDL_main). */
+    override fun getLibraries(): Array<String> = arrayOf("c++_shared", "SDL3", "rexruntime", "main")
+
+    /** The save and game folders come from REX_APP_FOLDER (native/main_android.cpp, OnConfigurePaths). */
+    override fun getArguments(): Array<String> =
+        arrayOf("--present_letterbox=${RjPaths.letterbox(this)}")
+
+    private fun hideSystemBars() {
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.apply {
+                hide(WindowInsets.Type.systemBars())
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+        }
+    }
+}
