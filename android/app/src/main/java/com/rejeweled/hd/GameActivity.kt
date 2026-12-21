@@ -10,6 +10,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import java.io.File
 import org.libsdl.app.SDLActivity
 
 /**
@@ -23,7 +24,9 @@ class GameActivity : SDLActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         RjLog.start(this)
+        RjLog.followRuntime(this)
         RjLog.note("GameActivity.onCreate")
+        probeLibraries()
         val appRoot = RjPaths.appRoot(this).apply { mkdirs() }
         try {
             // Settings, logs and the shader cache stay in the app's folder (the SDK reads this at startup).
@@ -46,9 +49,33 @@ class GameActivity : SDLActivity() {
 
     /** The save and game folders come from REX_APP_FOLDER (native/main_android.cpp, OnConfigurePaths). */
     override fun getArguments(): Array<String> {
-        val args = arrayOf("--present_letterbox=${RjPaths.letterbox(this)}")
+        // The runtime writes its own log to this file; RjLog follows it into the app's log (see RjLog.followRuntime).
+        val args = arrayOf(
+            "--present_letterbox=${RjPaths.letterbox(this)}",
+            "--log_file=${RjLog.runtimeLog(this).absolutePath}",
+        )
         RjLog.note("argumentos del juego: ${args.joinToString(" ")}")
         return args
+    }
+
+    /**
+     * Loads each library in SDL's order, before SDL does, and logs the exact error of any that fails. Without this
+     * the failure shows up only as a crash inside SDL with no reason attached.
+     */
+    private fun probeLibraries() {
+        for (lib in getLibraries()) {
+            try {
+                System.loadLibrary(lib)
+                RjLog.note("biblioteca $lib: cargada")
+            } catch (e: Throwable) {
+                RjLog.note("biblioteca $lib: FALLO: ${e.message}")
+            }
+        }
+        val plugin = File(applicationInfo.nativeLibraryDir, "librexgpu-xenos.so")
+        RjLog.note(
+            "plugin de GPU librexgpu-xenos.so: " +
+                if (plugin.isFile) "presente (${plugin.length()} bytes)" else "FALTA en ${applicationInfo.nativeLibraryDir}"
+        )
     }
 
     private fun hideSystemBars() {
