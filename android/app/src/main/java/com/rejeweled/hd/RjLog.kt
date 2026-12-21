@@ -1,70 +1,99 @@
 package com.rejeweled.hd
 
+import android.content.ContentValues
 import android.content.Context
 import android.os.Build
 import android.os.Process
-import java.io.BufferedWriter
+import android.provider.MediaStore
 import java.io.File
-import java.io.FileWriter
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Log file of the app, readable without adb. It lives in files/rejeweled/logs and is shared from the launcher
- * ("COMPARTIR LOG").
+ * Log of the app, readable without adb.
  *
- * Each process writes one file. It starts with the device data, then gets the logcat lines of this process
- * (SDL, the ReXGlue runtime and the app's own tags), the app's notes ([note]) and any uncaught Java exception.
- * Native crashes stop logcat with the process, so their last lines are the ones before the crash.
+ * Each process writes one log, and every line goes to two places at once:
+ *  - Descargas/Re-Jeweled/rejeweled-<fecha>.log: visible in the phone's Files app (no permission needed).
+ *  - files/rejeweled/logs: the copy that the launcher's COMPARTIR LOG button shares.
+ *
+ * Lines: the device data, this process's logcat (SDL, the ReXGlue runtime and the app's tags), the app's
+ * notes ([note]) and any uncaught Java exception. Native crashes stop logcat with the process, so the last
+ * lines are the ones before the crash.
  */
 object RjLog {
-    private const val KEEP_FILES = 8
-    private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private const val KEEP_PRIVATE_FILES = 8
+    private const val PUBLIC_FOLDER = "Download/Re-Jeweled"
 
-    @Volatile private var file: File? = null
+    private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    @Volatile private var privateFile: File? = null
+    @Volatile private var publicOut: OutputStream? = null
+    @Volatile private var previousHandler: Thread.UncaughtExceptionHandler? = null
 
     fun logsDir(context: Context): File = File(RjPaths.appRoot(context), "logs")
 
-    /** The newest log file, or null if none has been written. */
+    /** Newest private log file, or null if none has been written. */
     fun latest(context: Context): File? =
         logsDir(context).listFiles { f -> f.name.endsWith(".log") }?.maxByOrNull { it.lastModified() }
 
     /** Starts this process's log. Calls after the first one do nothing. */
     @Synchronized
     fun start(context: Context) {
-        if (file != null) return
+        if (privateFile != null) return
         val dir = logsDir(context).apply { mkdirs() }
         dir.listFiles { f -> f.name.endsWith(".log") }
             ?.sortedByDescending { it.lastModified() }
-            ?.drop(KEEP_FILES - 1)
+            ?.drop(KEEP_PRIVATE_FILES - 1)
             ?.forEach { it.delete() }
 
         val name = "rejeweled-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".log"
         val target = File(dir, name)
-        target.writeText(header(context))
-        file = target
+        target.writeText("")
+        privateFile = target
+        publicOut = openPublic(context, name)
 
+        header(context).lines().forEach { emit(it) }
+
+        previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching {
-                target.appendText("\n${stamp.format(Date())} UNCAUGHT en el hilo ${thread.name}:\n" + error.stackTraceToString() + "\n")
-            }
-            previous?.uncaughtException(thread, error)
+            emit("${clock.format(Date())} UNCAUGHT en el hilo ${thread.name}:")
+            error.stackTraceToString().lines().forEach { emit(it) }
+            previousHandler?.uncaughtException(thread, error)
         }
-        previous = Thread.getDefaultUncaughtExceptionHandler()
 
-        Thread({ copyLogcat(target) }, "rj-logcat").apply { isDaemon = true }.start()
-        note("log iniciado (pid ${Process.myPid()})")
+        Thread({ copyLogcat() }, "rj-logcat").apply { isDaemon = true }.start()
+        note("log iniciado (pid ${Process.myPid()}), también en $PUBLIC_FOLDER/$name")
     }
 
     /** One line from the app itself, with its time. */
+    fun note(message: String) = emit("${clock.format(Date())} APP $message")
+
     @Synchronized
-    fun note(message: String) {
-        val target = file ?: return
-        runCatching { target.appendText("${stamp.format(Date())} APP $message\n") }
+    private fun emit(line: String) {
+        runCatching { privateFile?.appendText(line + "\n") }
+        runCatching {
+            publicOut?.apply {
+                write((line + "\n").toByteArray())
+                flush()
+            }
+        }
     }
 
-    @Volatile private var previous: Thread.UncaughtExceptionHandler? = null
+    /** Opens a new file in Descargas/Re-Jeweled. Null on Android versions before 10 or if the insert fails. */
+    private fun openPublic(context: Context, name: String): OutputStream? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.RELATIVE_PATH, PUBLIC_FOLDER)
+        }
+        return runCatching {
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            uri?.let { context.contentResolver.openOutputStream(it, "w") }
+        }.getOrNull()
+    }
 
     private fun header(context: Context): String {
         val version = runCatching {
@@ -79,30 +108,24 @@ object RjLog {
             appendLine("carpeta de la app: ${RjPaths.appRoot(context).absolutePath}")
             appendLine("juego instalado: ${GameImporter.isInstalled(RjPaths.gameDir(context))}")
             appendLine("pantalla con bordes: ${RjPaths.letterbox(context)}")
-            appendLine("----")
+            append("----")
         }
     }
 
-    /** Copies this process's logcat into [target] until the process ends. */
-    private fun copyLogcat(target: File) {
+    /** Copies this process's logcat into the logs until the process ends. */
+    private fun copyLogcat() {
         val process = try {
             ProcessBuilder("logcat", "-v", "threadtime", "--pid=${Process.myPid()}")
                 .redirectErrorStream(true)
                 .start()
         } catch (e: Exception) {
-            runCatching { target.appendText("logcat no disponible: ${e.message}\n") }
+            emit("logcat no disponible: ${e.message}")
             return
         }
         try {
-            BufferedWriter(FileWriter(target, true)).use { out ->
-                process.inputStream.bufferedReader().forEachLine { line ->
-                    out.write(line)
-                    out.newLine()
-                    out.flush()
-                }
-            }
+            process.inputStream.bufferedReader().forEachLine { emit(it) }
         } catch (_: Exception) {
-            // The file is closed or the process ended: nothing else to do.
+            // The process is ending: nothing else to do.
         } finally {
             process.destroy()
         }
