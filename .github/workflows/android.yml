@@ -15,13 +15,6 @@ name: Android APK (Re-Jeweled, ReXGlue v0.10)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [android-port]
-    paths:
-      - "android/**"
-      - "generated/**"
-      - "src/**"
-      - ".github/workflows/android.yml"
 
 permissions:
   contents: read
@@ -38,7 +31,7 @@ env:
   ABI: "arm64-v8a"
   ANDROID_STL: "c++_shared"
   # Bump this to rebuild the SDK cache (e.g. after changing how the SDK is built).
-  SDK_CACHE_REV: "rj-sdk-1"
+  SDK_CACHE_REV: "rj-sdk-2"
 
 jobs:
   sdk:
@@ -51,7 +44,7 @@ jobs:
       - name: Cache key for the SDK
         id: key
         run: >-
-          echo "key=rexglue-v010-android-${REXGLUE_VERSION}-ndk-${NDK_VERSION}-api-${ANDROID_API}-${SDK_CACHE_REV}-${{ hashFiles('android/native/sdk-patches/**', 'android/native/sdk-overrides/**') }}"
+          echo "key=rexglue-v010-android-${REXGLUE_VERSION}-ndk-${NDK_VERSION}-api-${ANDROID_API}-${SDK_CACHE_REV}-${{ hashFiles('android/native/sdk-patches/**', 'android/native/sdk-overrides/**', 'patches/focused/**') }}"
           >> "$GITHUB_OUTPUT"
 
       - name: Restore the SDK from the cache
@@ -93,6 +86,17 @@ jobs:
           cd ..
           # Files the Android build replaces in the SDK tree (fiber_posix.cpp, compatibility headers).
           cp -r android/native/sdk-overrides/. rexglue-sdk/
+          # House fix (patches/focused/0001): exp_adjust is read from fetch word 3, not the LOD-bias bits. Applied on top
+          # of v0.10.0 unless the SDK already reads it there. A failure is a warning: the build goes on, so the logs still come.
+          cd rexglue-sdk
+          if git apply --check -R ../patches/focused/0001-*.patch 2>/dev/null; then
+            echo "exp_adjust: v0.10.0 ya lee el campo correcto, no se aplica el parche"
+          elif git apply --check ../patches/focused/0001-*.patch 2>/dev/null; then
+            git -c user.name=ci -c user.email=ci@local am ../patches/focused/0001-*.patch
+          else
+            echo "::warning::El parche exp_adjust (patches/focused/0001) no aplica sobre v0.10.0: el arte seguirá negro"
+          fi
+          cd ..
 
       - name: Configure and install the SDK
         if: steps.sdkcache.outputs.cache-hit != 'true'
@@ -179,7 +183,7 @@ jobs:
       - name: Cache key for the SDK
         id: key
         run: >-
-          echo "key=rexglue-v010-android-${REXGLUE_VERSION}-ndk-${NDK_VERSION}-api-${ANDROID_API}-${SDK_CACHE_REV}-${{ hashFiles('android/native/sdk-patches/**', 'android/native/sdk-overrides/**') }}"
+          echo "key=rexglue-v010-android-${REXGLUE_VERSION}-ndk-${NDK_VERSION}-api-${ANDROID_API}-${SDK_CACHE_REV}-${{ hashFiles('android/native/sdk-patches/**', 'android/native/sdk-overrides/**', 'patches/focused/**') }}"
           >> "$GITHUB_OUTPUT"
 
       - name: Restore the SDK (built by the sdk job)
