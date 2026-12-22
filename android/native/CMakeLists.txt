@@ -25,6 +25,15 @@ if(NOT EXISTS "${RJ_GEN_DIR}/sources.cmake")
 endif()
 include("${RJ_GEN_DIR}/sources.cmake")  # defines GENERATED_SOURCES
 
+# Diagnostic build: every guest function records its name, and the volume-up key dumps them to the app log.
+# Slower, so it is off in normal builds (the workflow sets it with the guest_trace input).
+option(RJ_GUEST_TRACE "Record guest function entries for the diagnostic dump" OFF)
+if(RJ_GUEST_TRACE)
+    message(STATUS "Guest function trace ON (diagnostic build)")
+    add_compile_definitions(REX_GUEST_TRACE)
+    include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
 # Translated game code (the recompiled Xbox 360 functions) and the import stubs of the base project.
 add_library(bejeweled_recomp OBJECT ${GENERATED_SOURCES})
 target_include_directories(bejeweled_recomp PRIVATE ${RJ_ROOT} ${RJ_GEN_DIR})
