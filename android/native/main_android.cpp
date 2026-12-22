@@ -97,6 +97,15 @@ REX_DEFINE_APP(bejeweled, RejeweledAndroidApp::Create)
 
 #endif  // __ANDROID__
 
+namespace rex::input::nop {
+void SetAndroidTouchButtons(uint16_t buttons);  // patch 0013: the NOP pad's buttons on Android
+}
+
+// GameActivity.setTouchButtons(): a screen tap presses XINPUT_GAMEPAD_A (0x1000) for the guest's pad.
+extern "C" JNIEXPORT void JNICALL Java_com_rejeweled_hd_GameActivity_setTouchButtons(JNIEnv*, jobject, jint buttons) {
+  rex::input::nop::SetAndroidTouchButtons(static_cast<uint16_t>(buttons));
+}
+
 // GameActivity.guestTraceSnapshot(): the newest guest function names (empty unless built with RJ_GUEST_TRACE).
 extern "C" JNIEXPORT jobjectArray JNICALL Java_com_rejeweled_hd_GameActivity_guestTraceSnapshot(JNIEnv* env, jobject) {
   jclass stringClass = env->FindClass("java/lang/String");
