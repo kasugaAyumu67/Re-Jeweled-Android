@@ -1,0 +1,40 @@
+From 3441e6d21210ce13a079bd220a42a2b2da89eaa3 Mon Sep 17 00:00:00 2001
+From: ci <ci@local>
+Date: Tue, 22 Dec 2026 17:50:39 +0000
+Subject: [PATCH] audio: always stereo fold on Android
+
+---
+ src/audio/sdl/sdl_audio_driver.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/audio/sdl/sdl_audio_driver.cpp b/src/audio/sdl/sdl_audio_driver.cpp
+index 20a2cd8..6457077 100644
+--- a/src/audio/sdl/sdl_audio_driver.cpp
++++ b/src/audio/sdl/sdl_audio_driver.cpp
+@@ -26,6 +26,12 @@
+ 
+ REXCVAR_DEFINE_BOOL(audio_mute, false, "Audio", "Mute audio output");
+ 
++#if defined(__ANDROID__)
++constexpr bool kAlwaysStereoFold = true;
++#else
++constexpr bool kAlwaysStereoFold = false;
++#endif
++
+ namespace rex::audio::sdl {
+ 
+ SDLAudioDriver::SDLAudioDriver(memory::Memory* memory, rex::thread::Semaphore* semaphore)
+@@ -75,7 +81,9 @@ bool SDLAudioDriver::Initialize() {
+ 
+   // A 1-channel device gets the stereo fold too, then SDL collapses to mono.
+   // Handing it a 6ch stream instead would use SDL's own downmix.
+-  if (obtained_spec.channels <= 2) {
++  // Android phones can report a 6 ch output. The 5.1 mix would then pass through unchanged, so Android always
++  // takes the stereo fold (the desktop build keeps the device layout).
++  if (obtained_spec.channels <= 2 || kAlwaysStereoFold) {
+     SDL_DestroyAudioStream(sdl_stream_);
+     sdl_stream_ = nullptr;
+     desired_spec.channels = 2;
+-- 
+2.43.0
+
