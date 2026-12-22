@@ -59,9 +59,6 @@ class RejeweledAndroidApp : public rex::ReXApp {
     SetDefault("present_letterbox", "true");
     SetDefault("video_mode_width", "1280");
     SetDefault("video_mode_height", "720");
-    // Android phones can report a 6 ch output (5.1). The Poco does, and the mix then passes the 5.1 render
-    // through unchanged. Folding to stereo, as the desktop build does with audio_force_stereo, avoids it.
-    SetDefault("audio_force_stereo", "true");
   }
 
  private:
