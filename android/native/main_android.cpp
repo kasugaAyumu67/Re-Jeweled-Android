@@ -8,6 +8,7 @@
 #include <memory>
 #include <system_error>
 
+#include <rex/audio/sdl/sdl_audio_system.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
@@ -34,6 +35,12 @@ class RejeweledAndroidApp : public rex::ReXApp {
     paths.user_data_root = app / "user";
     paths.cache_root = app / "cache";
     paths.config_path = app / "rejeweled.toml";
+  }
+
+  // Same fix as Earthworm Jim HD (ewj/src/earthworm_jim_hd_app.h, OnPreSetup): name the SDL audio backend
+  // explicitly. Without it the Android build does not get audio, which is the problem the other ports fixed.
+  void OnPreSetup(rex::RuntimeConfig& config) override {
+    if (!config.audio_factory) config.audio_factory = REX_AUDIO_BACKEND(rex::audio::sdl::SDLAudioSystem);
   }
 
   // Same as the desktop build (src/bejeweled_app.h). Set here, not in OnPostInitLogging: the cvar is not
