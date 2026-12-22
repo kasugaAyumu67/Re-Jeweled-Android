@@ -87,6 +87,12 @@ extern PPCFuncMapping PPCFuncMappings[];
 // Function Prologue
 //=============================================================================
 
+#if defined(REX_GUEST_TRACE)
+#include "guest_trace.h"  // android/native (diagnostic build only)
+#else
+#define REX_GUEST_TRACE_RECORD(name) ((void)0)
+#endif
+
 #if defined(REXGLUE_PROFILE_GUEST_FUNCTIONS) && defined(REXGLUE_ENABLE_PROFILING)
 #include <tracy/Tracy.hpp>
 #if defined(__clang__)
@@ -105,7 +111,7 @@ extern PPCFuncMapping PPCFuncMappings[];
 #endif
 #else
 #if defined(__clang__)
-#define REX_FUNC_PROLOGUE() __builtin_assume(((size_t)base & 0x1F) == 0)
+#define REX_FUNC_PROLOGUE() REX_GUEST_TRACE_RECORD(__func__); __builtin_assume(((size_t)base & 0x1F) == 0)
 #elif defined(__GNUC__)
 #define REX_FUNC_PROLOGUE()         \
   do {                              \
