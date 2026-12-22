@@ -1,0 +1,60 @@
+From 10b34762e66d4512c7d469d9f54d7a04506603d3 Mon Sep 17 00:00:00 2001
+From: ci <ci@local>
+Date: Tue, 22 Dec 2026 21:10:54 +0000
+Subject: [PATCH] input: Android taps feed the NOP pad
+
+---
+ src/input/nop/nop_input_driver.cpp | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/src/input/nop/nop_input_driver.cpp b/src/input/nop/nop_input_driver.cpp
+index 23fbca1..26e764f 100644
+--- a/src/input/nop/nop_input_driver.cpp
++++ b/src/input/nop/nop_input_driver.cpp
+@@ -9,6 +9,7 @@
+  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
+  */
+ 
++#include <atomic>
+ #include <cstring>
+ 
+ #include <rex/input/flags.h>
+@@ -17,6 +18,19 @@
+ 
+ namespace rex::input::nop {
+ 
++#if defined(__ANDROID__)
++// Android: the port turns screen taps into button presses (SetAndroidTouchButtons). Off on desktop.
++namespace {
++std::atomic<uint16_t> g_android_touch_buttons{0};
++uint16_t g_android_last_buttons = 0;
++uint32_t g_android_packet = 0;
++}  // namespace
++
++void SetAndroidTouchButtons(uint16_t buttons) {
++  g_android_touch_buttons.store(buttons, std::memory_order_relaxed);
++}
++#endif
++
+ namespace {
+ 
+ // A single device, so its handle is a constant.
+@@ -75,6 +89,15 @@ X_RESULT NopInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
+   if (out_state) {
+     std::memset(out_state, 0, sizeof(*out_state));
+     // Return idle controller state (no buttons pressed)
++#if defined(__ANDROID__)
++    uint16_t buttons = g_android_touch_buttons.load(std::memory_order_relaxed);
++    if (buttons != g_android_last_buttons) {
++      ++g_android_packet;  // XInput: packet_number changes when the state does
++      g_android_last_buttons = buttons;
++    }
++    out_state->packet_number = g_android_packet;
++    out_state->gamepad.buttons = buttons;
++#endif
+   }
+   return X_ERROR_SUCCESS;
+ }
+-- 
+2.43.0
+
