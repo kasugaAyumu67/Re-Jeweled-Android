@@ -8,11 +8,15 @@
 #include <memory>
 #include <system_error>
 
-#include <rex/audio/sdl/sdl_audio_system.h>
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
+#include <jni.h>
+#include <vector>
+#if defined(REX_GUEST_TRACE)
+#include "guest_trace.h"
+#endif
 
 #include "generated/default/bejeweled_init.h"  // PPCImageConfig, from the translation in generated/default
 
@@ -37,12 +41,6 @@ class RejeweledAndroidApp : public rex::ReXApp {
     paths.config_path = app / "rejeweled.toml";
   }
 
-  // Same fix as Earthworm Jim HD (ewj/src/earthworm_jim_hd_app.h, OnPreSetup): name the SDL audio backend
-  // explicitly. Without it the Android build does not get audio, which is the problem the other ports fixed.
-  void OnPreSetup(rex::RuntimeConfig& config) override {
-    if (!config.audio_factory) config.audio_factory = REX_AUDIO_BACKEND(rex::audio::sdl::SDLAudioSystem);
-  }
-
   // Same as the desktop build (src/bejeweled_app.h). Set here, not in OnPostInitLogging: the cvar is not
   // registered yet at that point in this build (the log says "cvar ... no existe").
   void OnPostSetup() override {
@@ -61,6 +59,9 @@ class RejeweledAndroidApp : public rex::ReXApp {
     SetDefault("present_letterbox", "true");
     SetDefault("video_mode_width", "1280");
     SetDefault("video_mode_height", "720");
+    // Android phones can report a 6 ch output (5.1). The Poco does, and the mix then passes the 5.1 render
+    // through unchanged. Folding to stereo, as the desktop build does with audio_force_stereo, avoids it.
+    SetDefault("audio_force_stereo", "true");
   }
 
  private:
@@ -98,3 +99,22 @@ class RejeweledAndroidApp : public rex::ReXApp {
 REX_DEFINE_APP(bejeweled, RejeweledAndroidApp::Create)
 
 #endif  // __ANDROID__
+
+// GameActivity.guestTraceSnapshot(): the newest guest function names (empty unless built with RJ_GUEST_TRACE).
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_rejeweled_hd_GameActivity_guestTraceSnapshot(JNIEnv* env, jobject) {
+  jclass stringClass = env->FindClass("java/lang/String");
+#if defined(REX_GUEST_TRACE)
+  constexpr unsigned kMax = rex_guest_trace::kCapacity;
+  std::vector<const char*> names(kMax);
+  unsigned n = rex_guest_trace::Snapshot(names.data(), kMax);
+  jobjectArray result = env->NewObjectArray(static_cast<jsize>(n), stringClass, nullptr);
+  for (unsigned i = 0; i < n; ++i) {
+    jstring s = env->NewStringUTF(names[i]);
+    env->SetObjectArrayElement(result, static_cast<jsize>(i), s);
+    env->DeleteLocalRef(s);  // 32k local refs would overflow the JNI frame otherwise
+  }
+  return result;
+#else
+  return env->NewObjectArray(0, stringClass, nullptr);
+#endif
+}
