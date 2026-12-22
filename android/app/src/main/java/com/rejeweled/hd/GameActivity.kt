@@ -10,6 +10,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import java.io.File
 import org.libsdl.app.SDLActivity
@@ -20,6 +21,8 @@ import org.libsdl.app.SDLActivity
  *
  * Touch input on the board is not implemented yet: the Bluetooth or USB controller is read by SDL directly.
  */
+private const val XINPUT_GAMEPAD_A = 0x1000
+
 class GameActivity : SDLActivity() {
     private val tag = "Rejeweled"
 
@@ -44,6 +47,21 @@ class GameActivity : SDLActivity() {
         super.onCreate(savedInstanceState)
         hideSystemBars()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** Sets the buttons the guest reads from its pad (libmain, patch 0013). */
+    private external fun setTouchButtons(buttons: Int)
+
+    /**
+     * Screen taps press the A button for the game, so the title and menus can be used by touch. SDL still gets
+     * every event, so the rest of the input is unchanged.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> setTouchButtons(XINPUT_GAMEPAD_A)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> setTouchButtons(0)
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     /** Diagnostic: the newest guest function names, from libmain (empty unless built with RJ_GUEST_TRACE). */
