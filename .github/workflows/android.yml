@@ -36,7 +36,7 @@ env:
   ABI: "arm64-v8a"
   ANDROID_STL: "c++_shared"
   # Bump this to rebuild the SDK cache (e.g. after changing how the SDK is built).
-  SDK_CACHE_REV: "rj-sdk-2"
+  SDK_CACHE_REV: "rj-sdk-3"
 
 jobs:
   sdk:
