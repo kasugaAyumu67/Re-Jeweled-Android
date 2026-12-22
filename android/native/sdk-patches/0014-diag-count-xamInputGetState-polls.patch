@@ -1,0 +1,43 @@
+From 050d5a92317fa2a011d24f0d77a2193ff8992bef Mon Sep 17 00:00:00 2001
+From: ci <ci@local>
+Date: Tue, 22 Dec 2026 23:32:44 +0000
+Subject: [PATCH] diagnostic: count XamInputGetState polls and button presses
+
+---
+ src/kernel/xam/xam_input.cpp | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/kernel/xam/xam_input.cpp b/src/kernel/xam/xam_input.cpp
+index 80c3634..4ce36ad 100644
+--- a/src/kernel/xam/xam_input.cpp
++++ b/src/kernel/xam/xam_input.cpp
+@@ -112,7 +112,25 @@ u32 XamInputGetState_entry(u32 user_index, u32 flags, ppc_ptr_t<X_INPUT_STATE> i
+   }
+ 
+   auto* is = input_system();
+-  return is->GetState(actual_user_index, input_state);
++  const u32 result = is->GetState(actual_user_index, input_state);
++
++  // Diagnostic (Android port): how often the guest polls the pad, and whether any call returns buttons.
++  static uint32_t diag_calls = 0;
++  static uint32_t diag_ok = 0;
++  static uint32_t diag_with_buttons = 0;
++  ++diag_calls;
++  if (result == X_ERROR_SUCCESS) {
++    ++diag_ok;
++    X_INPUT_STATE* st = input_state;
++    if (st && static_cast<uint16_t>(st->gamepad.buttons) != 0) {
++      ++diag_with_buttons;
++    }
++  }
++  if (diag_calls % 300 == 0) {
++    REXKRNL_INFO("[input-diag] XamInputGetState calls={} ok={} with_buttons={} user={} flags=0x{:X} last_result=0x{:X}",
++                 diag_calls, diag_ok, diag_with_buttons, actual_user_index, flags, result);
++  }
++  return result;
+ }
+ 
+ // https://msdn.microsoft.com/en-us/library/windows/desktop/microsoft.directx_sdk.reference.xinputsetstate(v=vs.85).aspx
+-- 
+2.43.0
+
