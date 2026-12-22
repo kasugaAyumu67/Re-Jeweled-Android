@@ -103,7 +103,13 @@ void SetAndroidTouchButtons(uint16_t buttons);  // patch 0013: the NOP pad's but
 
 // GameActivity.setTouchButtons(): a screen tap presses XINPUT_GAMEPAD_A (0x1000) for the guest's pad.
 extern "C" JNIEXPORT void JNICALL Java_com_rejeweled_hd_GameActivity_setTouchButtons(JNIEnv*, jobject, jint buttons) {
-  rex::input::nop::SetAndroidTouchButtons(static_cast<uint16_t>(buttons));
+  const uint16_t value = static_cast<uint16_t>(buttons);
+  static uint16_t last_logged = 0xFFFF;  // diagnostic: log each change once, not every touch event
+  if (value != last_logged) {
+    REXLOG_INFO("[touch] buttons=0x{:04X}", value);
+    last_logged = value;
+  }
+  rex::input::nop::SetAndroidTouchButtons(value);
 }
 
 // GameActivity.guestTraceSnapshot(): the newest guest function names (empty unless built with RJ_GUEST_TRACE).
