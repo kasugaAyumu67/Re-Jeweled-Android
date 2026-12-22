@@ -15,6 +15,11 @@ name: Android APK (Re-Jeweled, ReXGlue v0.10)
 
 on:
   workflow_dispatch:
+    inputs:
+      guest_trace:
+        description: "Diagnostic build: records guest function calls; volume-up dumps them to the app log (slower)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -211,6 +216,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
             -DCMAKE_BUILD_TYPE=Release \
+            -DRJ_GUEST_TRACE=${{ inputs.guest_trace && 'ON' || 'OFF' }} \
             -Drexglue_DIR=$PWD/sdk-android/lib/cmake/rexglue \
             -DCMAKE_FIND_ROOT_PATH=$PWD/sdk-android \
             -DMSPACK_INCLUDE_DIR=$PWD/sdk-android/include/mspack \
