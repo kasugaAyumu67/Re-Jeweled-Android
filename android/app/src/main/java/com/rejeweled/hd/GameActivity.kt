@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.KeyEvent
 import android.view.WindowManager
 import java.io.File
 import org.libsdl.app.SDLActivity
@@ -43,6 +44,30 @@ class GameActivity : SDLActivity() {
         super.onCreate(savedInstanceState)
         hideSystemBars()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** Diagnostic: the newest guest function names, from libmain (empty unless built with RJ_GUEST_TRACE). */
+    private external fun guestTraceSnapshot(): Array<String>
+
+    /**
+     * Volume-up writes the guest function trace into the app log. Used with the diagnostic build: tap the piece,
+     * then press volume-up, and share the log.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP && event.action == KeyEvent.ACTION_UP) {
+            dumpGuestTrace()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun dumpGuestTrace() {
+        val names = runCatching { guestTraceSnapshot() }.getOrElse {
+            RjLog.note("traza: no disponible (${it.message})")
+            return
+        }
+        RjLog.note("traza de funciones: ${names.size} entradas, de la más antigua a la más reciente")
+        for (name in names) RjLog.note("traza $name")
     }
 
     /** Libraries in load order: the C++ runtime, SDL3, the ReXGlue runtime, then the game (libmain.so, holds SDL_main). */
