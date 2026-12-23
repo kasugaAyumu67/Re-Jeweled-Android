@@ -21,7 +21,8 @@ import org.libsdl.app.SDLActivity
  *
  * Touch input on the board is not implemented yet: the Bluetooth or USB controller is read by SDL directly.
  */
-private const val XINPUT_GAMEPAD_A = 0x1000
+// XINPUT_GAMEPAD_START: the title screen reads "Press Start" (not A).
+private const val XINPUT_GAMEPAD_START = 0x0010
 
 class GameActivity : SDLActivity() {
     private val tag = "Rejeweled"
@@ -53,12 +54,12 @@ class GameActivity : SDLActivity() {
     private external fun setTouchButtons(buttons: Int)
 
     /**
-     * Screen taps press the A button for the game, so the title and menus can be used by touch. SDL still gets
+     * Screen taps press START for the game, so the title and menus can be used by touch. SDL still gets
      * every event, so the rest of the input is unchanged.
      */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> setTouchButtons(XINPUT_GAMEPAD_A)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> setTouchButtons(XINPUT_GAMEPAD_START)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> setTouchButtons(0)
         }
         return super.dispatchTouchEvent(event)
